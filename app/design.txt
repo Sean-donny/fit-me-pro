@@ -1,0 +1,104 @@
+New fitness App
+
+Stack: Next JS(TS+TW), Firebase, Vercel
+
+Layout:
+
+FE: React styled with Tailwind
+BE: Firebase (Basic firestore)
+
+Concept:
+Web app (mobile first design, responsive for larger screens)
+
+Styling (Tailwind) - Default Dark Mode, user prefers light mode switch to light mode
+
+- home page
+-- nav bar -> dark/light mode toggle left side, logo centred, account icon (rounded full + img) that drops down for (edit stats, edit account details, sign out) right side
+-- dashboard -> welcome back {name}! - grid/bento of stats & goals (% to goal weight, % to activity goals, activity streak, ?split: workout day, weekly activity progress) - etc(other useful dashboard things)
+-- 3 cards to choose what page to go to -> Diary, Goals, Archive
+
+- Diary
+(accordian drop down style divs that allow user to quickly log relevant details and hunt for other sections, tap/click title row to expand/close)
+
+-- Date
+-- (Default) log your day - ?log past day
+-- Nutrition -> log a meal, snack, drink, supplement, medication
+meals are made of macro-ingredients (eggs, wheat bread, butter, peanut butter, lettuce, etc), a snack is a type of meal that can be a premade unit e.g. twix bar, or a custom one made of ingredients e.g. protein pudding + banana
+you can log the time of a meal
+ingredients can have kcal counts, logging ingredients and meals builds library of your logged details, new modded/variations of ingredients can be logged and chosen/suggested when logging a meal
+you can log the weight of individual ingredients or the entire meal
+logging kcal of ingredients composes the total kcal of a meal or you can just log the kcal of the entire meal, there should be flexibility but the default should be intuitive
+you can also record the macronutrients of individual ingredients or the entire meal, logging macros are associated with the specific variant of ingredient you log with macros
+macros can be suggested based on a list of prestored known macros, this app is static and does not rely on AI fetching, a known repository can be used during development, but there won't be live data or APIs
+ingredient or meals can have variants, when logging a meal the name is saved along with any details e.g. ingredients or macros or weight etc. any missing detail can be suggested as a placeholder based on if the detail is known, it can be clicked and modified or left as is, if the suggestion is not interacted with, the detail can remain as null, but null does not need to be added to the object depending on which is the best way to manage the object details
+all detail can be missing, full flexibility but intuitive, the name alone can be enough, the user can modify the log at a later point and add detail, the time of log is different from recorded meal time, the user can modify recorded meal time, the edits/modifications are stored as history within the object, user can see history
+new meal combos/recipies can be suggested to the user based on ingredients, this will be based on standard meals pulled from a repository at build, no live suggestions from an API, this will work by ingredients forming as units to search the known list, but based on relevance and meal total kcal count, a user who ate whole eggs can be suggested toast and eggs, a user who ate toast can be suggested toat and ham sandwich, this can be done by using the name of the ingredient or meal to search the list by splitting the name by " " and generously hunting, e.g. user whole logged "Toast & Jam" will mean toast, jam, the & and other conjuctions will be ignored based on a list of standard possible conjunctions, these parts of the name will be used to search the bank of basic/popular meals that healthy people eat or gym people style meals or snacks, the suggestions in the bank are stored in a smart way that when the meal is suggested the standard detail is present and the user can select and adapt it
+The meals the user logs also has a day of the week as part of its metadata, suggestions will adjust relevance for frequency and day of the week or time of day based on history
+Any other useful things welcome
+
+-- Activity -> THis can any type of activity, it follows the same smart layout built for nutrition, it is composed standard/popular activities like jogs, walks, runs, or things like basketball, tennis, etc, and the user can make their custom activity
+an activity is composed of details that are relevant to the style or modular for custom activity, then can even name a detail and select a unit of measurement, selecting an activity like running comes with default detail like pace, cadence, elevation, etc.
+-- Exercise -> is the umbrella for Exercise related detail, an exercise can be chained into a workout, split, or custom set 
+the exercise is added to the log as an individual exercise or part of a bundle ( workout, split, custom)
+it has a detail, can be based on type (isolated, compound)
+it can have a body part, it can also be suggested based on a standard title, it can be made up of zero or multiple body parts
+it can be body weight or free weight or machine
+the weights on free weight or machine can be logged in a modular way
+the user can build a set of reps with body weight, free weight or machine, the sets can have weights associated with each set, the set can be chained as part of a superset
+a set has a type, top, working
+reps are part of a set
+rest can be recorded if needed
+rep range can be recorded
+failure can be recorded
+feel can be recorded e.g. stiff, tough, tired, drowsy, etc.
+spotter can be recorded
+left in the tank can be recorded
+these details are besed on relevance and user history and suggestion bank, no live API data
+stretch can be recorded
+just bar no added weight can be added for relevant bar based exercises
+Cardio can be recorded with relevant detail
+rep max style sets/reps can be recorded
+
+-- based on the user's account stats, relevant options like logging menstrual cycles or hormones or supplements can show options to add details, defualt behaviour is assuming male/non-binary user
+
+-- Notes (Textarea) -> Placeholder (list of quirky suggestions about logging the fitness/mood for the day)
+
+- Goals
+(Same accordian style efficient styling layout)
+-- dashboard with goals and stats, and steaks
+a user can set goals for min days in a week they want to be active or hit goals
+behaviour is organised in relevance and shown
+other relevant addidtions can be included
+
+-- Personal Bests/Records
+grouped by relevance for user behaviour and frequency
+user can show the stats in metric and imperial, the data conversion is based on the unit the user stored the info with, non-convertible units do not need to change based on this toggle
+This info is based on recent activity but the user can expand to a different timeline
+
+-- A list of achievements the user can unlock based on things such as streaks logging, prs based on standard bodyweight based conversion for height based avg for pr/pbs, and as well as world record style proximity or percentile ranking, this is based on bank of data built at dev, no live API, add note to fetch new info when component is edited during dev
+the graphics will be placeholders, I will replace them with the relevant graphics later, they will be css greyscale until unlocked, confetti on achievement unlock, proximity to achieving next relevant award shown in home page and goals page
+
+- Archive
+(Same accordian style efficient styling layout)
+-- page with data visualisation based on user data
+user stats logs, so user can monitor changes in weight or other elevant body measurements
+visualisation can be defined based on current week, month, year, or across years, relevant data points plotted for user
+
+-- user can search log with robust filters, user can also select a log to edit here as well
+
+
+
+// This design is based on intuitive suggestions, but not intrusive, data structures rank to adapt to user behaviour, frequency, time of day, day of week, period of year
+// Colour scheme relevant, bias for blues, user can change theme bias in account settings, a user might like a sporty theme like nike+ neon accent or a rustic theme or matte black or white and jade, this will also have to be intuitive based on light/dark user preference or user account settingscan force a theme
+// Other relevant fitness app design can be included intuitively
+// Rich data structure design, easily integrated in firebase firestore
+// Efficient in nature, this is feature rich, but we don't want bloat or slopware
+// Check for mistakes
+// Store schema and layout in file
+// Relevant notes
+// High cohesion low coupling
+// reusable components
+// responsive and mobile first
+// no live external API, just db service and host integrations
+// good typing
+// relevant comments for functions
