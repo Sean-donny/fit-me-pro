@@ -13,6 +13,7 @@ import type {
   GoalCheckIn,
   LogKind,
   NutritionIngredientLog,
+  NutritionGoalMode,
   NutritionItemType,
   NutritionLogDetails,
   NutritionMacros,
@@ -27,7 +28,10 @@ import {
   type RecipeTemplate,
 } from '../utils/diary-suggestions';
 import { getGoalProgress } from '../utils/fitness-progress';
+import { getDailyNutritionTotals } from '../utils/health-metrics';
 import { Icon, type IconName } from './app-icon';
+import NutritionSummaryCard from './nutrition-summary';
+import DeleteEntryControl from './delete-entry-control';
 
 type DiarySection = 'nutrition' | 'activity' | 'exercise' | 'goals' | 'notes';
 type NutritionMode = 'name' | 'ingredients' | 'manual';
@@ -224,6 +228,8 @@ export default function DiaryView({
   notesByDate,
   goals,
   goalCheckIns,
+  nutritionGoalMode,
+  dailyCalorieTarget,
   userIngredients,
   initialEditingEntry,
   onToggleGoalCheckIn,
@@ -233,12 +239,16 @@ export default function DiaryView({
   onAddIngredient,
   onAddLog,
   onUpdateLog,
+  onDeleteLog,
+  onOpenGoals,
 }: {
   logs: FitnessLog[];
   todayDate: string;
   notesByDate: Record<string, DiaryNote[]>;
   goals: FitnessGoal[];
   goalCheckIns: GoalCheckIn[];
+  nutritionGoalMode: NutritionGoalMode | null;
+  dailyCalorieTarget: number | null;
   userIngredients: IngredientDefinition[];
   initialEditingEntry: FitnessLog | null;
   onToggleGoalCheckIn: (goalId: string, date: string) => Promise<void>;
@@ -248,6 +258,8 @@ export default function DiaryView({
   onAddIngredient: (ingredient: Omit<UserIngredient, 'id' | 'createdAt'>) => Promise<UserIngredient>;
   onAddLog: (entry: FitnessLog) => Promise<void>;
   onUpdateLog: (entry: FitnessLog) => Promise<void>;
+  onDeleteLog: (entry: FitnessLog) => Promise<void>;
+  onOpenGoals: () => void;
 }) {
   const [pickedDate, setPickedDate] = useState(initialEditingEntry?.date ?? '');
   const [openSection, setOpenSection] = useState<DiarySection | null>(
@@ -273,7 +285,7 @@ export default function DiaryView({
   const nutritionCount = dayLogs.filter((entry) => entry.kind === 'Nutrition').length;
   const activityCount = dayLogs.filter((entry) => entry.activity || entry.kind === 'Cardio').length;
   const exerciseCount = dayLogs.filter((entry) => entry.exercise || entry.kind === 'Strength').length;
-  const calories = dayLogs.reduce((total, entry) => total + (entry.nutrition?.macros?.calories ?? 0), 0);
+  const nutritionTotals = getDailyNutritionTotals(logs, date, todayDate);
 
   function toggleSection(section: DiarySection) {
     setOpenSection((current) => current === section ? null : section);
@@ -358,6 +370,17 @@ export default function DiaryView({
     }
   }
 
+  async function deleteLog(entry: FitnessLog) {
+    try {
+      await onDeleteLog(entry);
+      if (editingEntry?.id === entry.id) setEditingEntry(null);
+      setSaveNotice(`${entry.name} and its saved details were deleted.`);
+    } catch (error) {
+      setSaveNotice(error instanceof Error ? error.message : 'Could not delete this log. Please try again.');
+      throw error;
+    }
+  }
+
   async function deleteNote(note: DiaryNote) {
     try {
       await onDeleteNote(note);
@@ -421,8 +444,19 @@ export default function DiaryView({
         <span><strong>{activityCount}</strong> activities</span>
         <span><strong>{exerciseCount}</strong> exercises</span>
         <span><strong>{dayNotes.length}</strong> {dayNotes.length === 1 ? 'note' : 'notes'}</span>
-        {calories > 0 && <span><strong>{Math.round(calories)}</strong> kcal logged</span>}
+        {nutritionTotals.trackedEntries.calories > 0 && (
+          <span><strong>{Math.round(nutritionTotals.totals.calories).toLocaleString()}</strong> kcal logged</span>
+        )}
       </div>
+
+      <NutritionSummaryCard
+        logs={logs}
+        date={date}
+        todayDate={todayDate}
+        goalMode={nutritionGoalMode}
+        dailyTarget={dailyCalorieTarget}
+        onOpenGoals={onOpenGoals}
+      />
 
       <div className="diary-workspace">
         <div className="diary-accordions">
@@ -587,12 +621,7 @@ export default function DiaryView({
         </div>
 
         <aside className="diary-sidebar">
-          <DayTimeline entries={dayLogs} onEdit={beginEdit} />
-          <section className="diary-encouragement panel">
-            <span className="nudge-icon"><Icon name="sparkle" size={17} /></span>
-            <strong>Flexible by design</strong>
-            <p>A name is enough. Add details when they help, and reuse past entries when they save you time.</p>
-          </section>
+          <DayTimeline entries={dayLogs} onEdit={beginEdit} onDelete={deleteLog} />
         </aside>
       </div>
     </>
@@ -691,8 +720,16 @@ function NutritionLogger({
   const [ingredientError, setIngredientError] = useState('');
   const [savingIngredient, setSavingIngredient] = useState(false);
 
-  const suggestions = useMemo(
-    () => rankNutritionSuggestions(name, history, itemType, date, mealTime).slice(0, 7),
+  const { suggestions, showingFallbackSuggestions } = useMemo(() => {
+    const matches = rankNutritionSuggestions(name, history, itemType, date, mealTime);
+    if (!name.trim() || matches.length > 0) {
+      return { suggestions: matches.slice(0, 7), showingFallbackSuggestions: false };
+    }
+    return {
+      suggestions: rankNutritionSuggestions('', history, itemType, date, mealTime).slice(0, 7),
+      showingFallbackSuggestions: true,
+    };
+  },
     [date, history, itemType, mealTime, name],
   );
   const estimatedMacros = useMemo(
@@ -890,7 +927,10 @@ function NutritionLogger({
     <form className="diary-entry-form nutrition-form" onSubmit={save}>
       <div className="diary-form-intro">
         <span className="form-step">01</span>
-        <div><strong>Log food or nutrition</strong><small>Start with a name, then add any details you care about.</small></div>
+        <div>
+          <strong>Log food or nutrition</strong>
+          <small>{itemType === 'Snack' ? 'Add snack ingredients or choose calories and macros.' : 'Choose name only, ingredients, or calories and macros.'}</small>
+        </div>
       </div>
 
       <div className="diary-field-grid nutrition-basic-fields">
@@ -920,33 +960,6 @@ function NutritionLogger({
         </label>
       </div>
 
-      {suggestionsOpen && suggestions.length > 0 && (
-        <div className="nutrition-suggestions">
-          <div className="suggestion-heading">
-            <span>{name.trim() ? 'MATCHING IDEAS' : 'QUICK PICKS FOR YOU'}</span>
-            <small>Static suggestions · tap to start, then edit</small>
-          </div>
-          <div className="suggestion-list" role="group" aria-label="Meal and food suggestions">
-            {suggestions.map((suggestion) => (
-              <button
-                key={suggestion.id}
-                type="button"
-                className="suggestion-option"
-                onClick={() => suggestion.source === 'Recipe bank'
-                  ? applyRecipe(suggestion.template)
-                  : applyHistoryEntry(suggestion.log)}
-              >
-                <span className={`suggestion-source ${suggestion.source === 'Your history' ? 'history-source' : ''}`}>
-                  {suggestion.source === 'Your history' ? <Icon name="clock" size={13} /> : <Icon name="sparkle" size={13} />}
-                </span>
-                <span className="suggestion-copy"><strong>{suggestion.name}</strong><small>{suggestion.description}</small></span>
-                <span className="suggestion-type">{suggestion.itemType}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
       <div className="diary-form-divider">
         <span>DETAILS ARE OPTIONAL</span>
         <span className="flexible-hint">A name alone is enough</span>
@@ -956,7 +969,7 @@ function NutritionLogger({
         {([
           ['name', 'Name only'],
           ['ingredients', 'Ingredients'],
-          ['manual', 'Meal totals'],
+          ['manual', 'Calories & macros'],
         ] as [NutritionMode, string][]).map(([value, label]) => (
           <button
             key={value}
@@ -1040,7 +1053,7 @@ function NutritionLogger({
             })}
           </div>
           {ingredientRows.length > 0 && (
-            <MacroSummary macros={estimatedMacros} label="Estimated meal totals" />
+            <MacroSummary macros={estimatedMacros} label={`Estimated ${itemType.toLowerCase()} totals`} />
           )}
         </div>
       )}
@@ -1058,6 +1071,37 @@ function NutritionLogger({
             <p className="manual-hint">Use known label values or leave them empty. No estimate is required.</p>
           </div>
           <MacroFieldsForm values={macros} onChange={setMacros} />
+        </div>
+      )}
+
+      {suggestionsOpen && (suggestions.length > 0 || name.trim()) && (
+        <div className="nutrition-suggestions">
+          <div className="suggestion-heading">
+            <span>{showingFallbackSuggestions ? 'NO EXACT MATCHES' : name.trim() ? 'MATCHING IDEAS' : 'QUICK PICKS FOR YOU'}</span>
+            <small>{showingFallbackSuggestions ? 'Recent and popular options instead' : 'Suggestions you can edit'}</small>
+          </div>
+          {suggestions.length > 0 ? (
+            <div className="suggestion-list" role="group" aria-label="Meal and food suggestions">
+              {suggestions.map((suggestion) => (
+                <button
+                  key={suggestion.id}
+                  type="button"
+                  className="suggestion-option"
+                  onClick={() => suggestion.source === 'Recipe bank'
+                    ? applyRecipe(suggestion.template)
+                    : applyHistoryEntry(suggestion.log)}
+                >
+                  <span className={`suggestion-source ${suggestion.source === 'Your history' ? 'history-source' : ''}`}>
+                    {suggestion.source === 'Your history' ? <Icon name="clock" size={13} /> : <Icon name="sparkle" size={13} />}
+                  </span>
+                  <span className="suggestion-copy"><strong>{suggestion.name}</strong><small>{suggestion.description}</small></span>
+                  <span className="suggestion-type">{suggestion.itemType}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="nutrition-suggestion-empty" role="status">No saved or popular options for this type yet. Keep typing to log your own.</p>
+          )}
         </div>
       )}
 
@@ -1433,7 +1477,7 @@ function ExerciseLogger({
     const totalReps = savedSets.reduce((sum, set) => sum + (set.reps ?? 0), 0);
     const detail = [
       groups.length > 0 ? groups.join(', ') : exerciseType,
-      `${savedSets.length} ${savedSets.length === 1 ? 'set' : 'sets'}`,
+      savedSets.length > 0 ? `${savedSets.length} ${savedSets.length === 1 ? 'set' : 'sets'}` : '',
       totalReps > 0 ? `${totalReps} reps` : '',
     ].filter(Boolean).join(' · ');
 
@@ -1496,6 +1540,7 @@ function ExerciseLogger({
           <button type="button" className="text-button" onClick={() => setSets((current) => [...current, makeSetDraft()])}><Icon name="plus" size={15} /> Add set</button>
         </div>
         <div className="exercise-sets">
+          {sets.length === 0 && <p className="exercise-sets-empty">No sets logged. Add one only if you want to track sets and reps.</p>}
           {sets.map((set, index) => (
             <div className="exercise-set-card" key={set.id}>
               <div className="exercise-set-heading">
@@ -1503,7 +1548,7 @@ function ExerciseLogger({
                 <select aria-label={`Set ${index + 1} type`} value={set.setType} onChange={(event) => updateSet(set.id, { setType: event.target.value as ExerciseSet['setType'] })}>
                   <option>Working</option><option>Warm-up</option><option>Top</option>
                 </select>
-                {sets.length > 1 && <button type="button" className="remove-row-button" aria-label={`Remove set ${index + 1}`} onClick={() => setSets((current) => current.filter((item) => item.id !== set.id))}><Icon name="close" size={15} /></button>}
+                <button type="button" className="remove-row-button" aria-label={`Remove set ${index + 1}`} onClick={() => setSets((current) => current.filter((item) => item.id !== set.id))}><Icon name="close" size={15} /></button>
               </div>
               <div className="exercise-set-fields">
                 <label className="diary-field">Reps<input aria-label={`Set ${index + 1} reps`} type="number" min="0" value={set.reps} onChange={(event) => updateSet(set.id, { reps: event.target.value })} placeholder="—" /></label>
@@ -1556,9 +1601,11 @@ function SaveActions({
 function DayTimeline({
   entries,
   onEdit,
+  onDelete,
 }: {
   entries: FitnessLog[];
   onEdit: (entry: FitnessLog) => void;
+  onDelete: (entry: FitnessLog) => Promise<void>;
 }) {
   return (
     <section className="panel day-timeline">
@@ -1589,12 +1636,12 @@ function DayTimeline({
                     </div>
                   </details>
                 )}
+                <DeleteEntryControl entryId={entry.id} name={entry.name} onDelete={() => onDelete(entry)} />
               </div>
             </article>
           ))}
         </div>
       )}
-      <div className="diary-tip"><Icon name="sparkle" size={16} /><span>Your history becomes your shortcut.</span></div>
     </section>
   );
 }

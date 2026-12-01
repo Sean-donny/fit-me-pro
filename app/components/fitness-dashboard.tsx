@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import Image from 'next/image';
 import { FirebaseError } from 'firebase/app';
 import {
@@ -30,6 +30,7 @@ import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage
 import { handleDialogKeyDown, useDialogFocus } from '../hooks/use-dialog-focus';
 import {
   colorPaletteOptions,
+  type BodyMeasurement,
   type DiaryNote,
   type ColorPalette,
   type FitnessGoal,
@@ -37,6 +38,7 @@ import {
   type FitnessLogSnapshot,
   type GoalCheckIn,
   type LogKind,
+  type NutritionGoalMode,
   type Section,
   type UserIngredient,
   type UserProfile,
@@ -44,6 +46,12 @@ import {
 } from '../types/fitness';
 import { initialGoals } from '../utils/demo-data';
 import { getGoalPeriodKey, getGoalProgress, getWeightGoalProgress } from '../utils/fitness-progress';
+import {
+  getBmiAssessment,
+  getNutritionMacroValue,
+  nutritionGoalModeLabels,
+  type NutritionMacroKey,
+} from '../utils/health-metrics';
 import {
   getFirebaseServices,
   isFirebaseConfigured,
@@ -53,7 +61,9 @@ import {
 import { ingredientLibrary } from '../utils/diary-suggestions';
 import { AccountAccessView, ProfileDialog } from './account-views';
 import DiaryView from './diary-view';
+import NutritionSummaryCard from './nutrition-summary';
 import { Icon, type IconName } from './app-icon';
+import DeleteEntryControl from './delete-entry-control';
 
 const sections: { name: Section; icon: IconName; label: string }[] = [
   { name: 'Home', icon: 'home', label: 'Overview' },
@@ -65,6 +75,18 @@ const sections: { name: Section; icon: IconName; label: string }[] = [
 type ActivityPeriod = 'week' | 'month' | 'year';
 type WeightUnit = 'kg' | 'lb';
 type WeightDraftField = 'current' | 'goal';
+type BodyMeasurementKey = 'waistCm' | 'hipCm' | 'chestCm' | 'neckCm' | 'upperArmCm' | 'thighCm' | 'bodyFatPercent' | 'leanMassKg';
+
+const bodyMeasurementMetrics: { key: BodyMeasurementKey; label: string; unit: 'length' | 'weight' | 'percent' }[] = [
+  { key: 'waistCm', label: 'Waist', unit: 'length' },
+  { key: 'hipCm', label: 'Hip', unit: 'length' },
+  { key: 'chestCm', label: 'Chest', unit: 'length' },
+  { key: 'neckCm', label: 'Neck', unit: 'length' },
+  { key: 'upperArmCm', label: 'Upper arm', unit: 'length' },
+  { key: 'thighCm', label: 'Thigh', unit: 'length' },
+  { key: 'bodyFatPercent', label: 'Body fat', unit: 'percent' },
+  { key: 'leanMassKg', label: 'Lean mass', unit: 'weight' },
+];
 
 const activityPeriods: Record<
   ActivityPeriod,
@@ -418,6 +440,34 @@ function readWeightMeasurement(id: string, data: DocumentData): WeightMeasuremen
   };
 }
 
+function readBodyMeasurement(id: string, data: DocumentData): BodyMeasurement | null {
+  if (typeof data.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.date)) return null;
+  const measurementKeys = ['waistCm', 'hipCm', 'chestCm', 'neckCm', 'upperArmCm', 'thighCm', 'leanMassKg'] as const;
+  const measurements: Partial<Pick<BodyMeasurement, (typeof measurementKeys)[number] | 'bodyFatPercent'>> = {};
+  for (const key of measurementKeys) {
+    const value = data[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
+    measurements[key] = value;
+  }
+  if (data.bodyFatPercent !== undefined && data.bodyFatPercent !== null) {
+    if (
+      typeof data.bodyFatPercent !== 'number'
+      || !Number.isFinite(data.bodyFatPercent)
+      || data.bodyFatPercent < 0
+      || data.bodyFatPercent > 100
+    ) return null;
+    measurements.bodyFatPercent = data.bodyFatPercent;
+  }
+  if (Object.keys(measurements).length === 0) return null;
+  return {
+    id,
+    date: data.date,
+    ...measurements,
+    createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
+  };
+}
+
 function readUserIngredient(id: string, data: DocumentData): UserIngredient | null {
   const macros = data.macrosPer100Grams;
   if (
@@ -519,6 +569,8 @@ function createDefaultProfile(user: User | null): UserProfile {
     goalWeightKg: null,
     goalStartWeightKg: null,
     heightCm: null,
+    nutritionGoalMode: null,
+    dailyCalorieTarget: null,
     onboardingComplete: false,
     preferences: { theme: 'dark', colorPalette: 'neon', unitSystem: 'metric' },
   };
@@ -659,6 +711,7 @@ export default function FitnessDashboard() {
   const [goalCheckIns, setGoalCheckIns] = useState<GoalCheckIn[]>([]);
   const [userIngredients, setUserIngredients] = useState<UserIngredient[]>([]);
   const [weightHistory, setWeightHistory] = useState<WeightMeasurement[]>([]);
+  const [bodyMeasurements, setBodyMeasurements] = useState<BodyMeasurement[]>([]);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
@@ -787,7 +840,7 @@ export default function FitnessDashboard() {
     const loaded = new Set<string>();
     const markLoaded = (key: string) => {
       loaded.add(key);
-      if (loaded.size === 7 && active) {
+      if (loaded.size === 8 && active) {
         setCloudStatus('ready');
         setCloudError('');
       }
@@ -869,6 +922,17 @@ export default function FitnessDashboard() {
             ? saved.goalStartWeightKg
             : currentWeight,
           heightCm: typeof saved.heightCm === 'number' && saved.heightCm > 0 ? saved.heightCm : null,
+          nutritionGoalMode: saved.nutritionGoalMode === 'cut'
+            || saved.nutritionGoalMode === 'maintain'
+            || saved.nutritionGoalMode === 'bulk'
+            ? saved.nutritionGoalMode
+            : null,
+          dailyCalorieTarget: typeof saved.dailyCalorieTarget === 'number'
+            && Number.isFinite(saved.dailyCalorieTarget)
+            && saved.dailyCalorieTarget > 0
+            && saved.dailyCalorieTarget <= 10000
+            ? Math.round(saved.dailyCalorieTarget)
+            : null,
           onboardingComplete: saved.onboardingComplete === true,
           preferences: {
             theme: saved.preferences?.theme === 'light' ? 'light' : 'dark',
@@ -929,6 +993,19 @@ export default function FitnessDashboard() {
           .filter((item): item is WeightMeasurement => item !== null)
           .sort((left, right) => left.date.localeCompare(right.date) || left.createdAt.localeCompare(right.createdAt)));
         markLoaded('weights');
+      },
+      reportError,
+    ));
+
+    unsubscribe.push(onSnapshot(
+      collection(db, 'users', userId, 'measurements'),
+      (snapshot) => {
+        if (!active) return;
+        setBodyMeasurements(snapshot.docs
+          .map((record) => readBodyMeasurement(record.id, record.data()))
+          .filter((item): item is BodyMeasurement => item !== null)
+          .sort((left, right) => left.date.localeCompare(right.date) || left.createdAt.localeCompare(right.createdAt)));
+        markLoaded('measurements');
       },
       reportError,
     ));
@@ -1072,6 +1149,19 @@ export default function FitnessDashboard() {
     }
   }
 
+  async function deleteDiaryLog(entry: FitnessLog) {
+    try {
+      if (!firebaseUid) throw new Error('Your account is not ready yet.');
+      const { db } = getFirebaseServices();
+      await deleteDoc(doc(db, 'users', firebaseUid, 'logs', entry.id));
+      if (requestedEditLog?.id === entry.id) setRequestedEditLog(null);
+      setCloudError('');
+    } catch (error) {
+      reportCloudError(error);
+      throw new Error(getCloudErrorMessage(error));
+    }
+  }
+
   async function addDiaryNote(date: string, time: string, text: string) {
     if (!firebaseUid) throw new Error('Your account is not ready yet.');
     const { db } = getFirebaseServices();
@@ -1147,6 +1237,35 @@ export default function FitnessDashboard() {
     const { db } = getFirebaseServices();
     await setDoc(doc(db, 'users', firebaseUid, 'goals', goal.id), goal);
     setCloudError('');
+  }
+
+  async function saveNutritionGoal(mode: NutritionGoalMode | null, dailyCalorieTarget: number | null) {
+    if (!userProfile) throw new Error('Your profile is not ready yet.');
+    if (
+      dailyCalorieTarget !== null
+      && (!Number.isInteger(dailyCalorieTarget) || dailyCalorieTarget < 1 || dailyCalorieTarget > 10000)
+    ) {
+      throw new Error('Enter a daily calorie target from 1 to 10,000 kcal, or leave it blank.');
+    }
+    await saveUserProfile({ ...userProfile, nutritionGoalMode: mode, dailyCalorieTarget });
+  }
+
+  async function addBodyMeasurement(measurement: Omit<BodyMeasurement, 'id' | 'createdAt'>) {
+    try {
+      if (!firebaseUid) throw new Error('Your account is not ready yet.');
+      const { db } = getFirebaseServices();
+      const saved: BodyMeasurement = {
+        ...measurement,
+        id: `measurement-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        createdAt: new Date().toISOString(),
+      };
+      await setDoc(doc(db, 'users', firebaseUid, 'measurements', saved.id), saved);
+      setCloudError('');
+      return saved;
+    } catch (error) {
+      reportCloudError(error);
+      throw error;
+    }
   }
 
   async function addUserIngredient(ingredient: Omit<UserIngredient, 'id' | 'createdAt'>) {
@@ -1436,6 +1555,7 @@ export default function FitnessDashboard() {
                 ? 'Add a goal weight in profile'
                 : `Goal: ${formatWeight(userProfile.goalWeightKg, weightUnit)} ${weightUnit}`}
               onEditWeight={openWeightEditor}
+              onEditProfile={() => setProfileDialogOpen(true)}
               activityPeriod={activityPeriod}
               onActivityPeriodChange={setActivityPeriod}
               nextAward={nextAward}
@@ -1450,6 +1570,8 @@ export default function FitnessDashboard() {
               notesByDate={notesByDate}
               goals={goals}
               goalCheckIns={goalCheckIns}
+              nutritionGoalMode={userProfile.nutritionGoalMode}
+              dailyCalorieTarget={userProfile.dailyCalorieTarget}
               userIngredients={[...ingredientLibrary, ...userIngredients]}
               initialEditingEntry={requestedEditLog}
               onToggleGoalCheckIn={toggleGoalCheckIn}
@@ -1459,6 +1581,8 @@ export default function FitnessDashboard() {
               onAddIngredient={addUserIngredient}
               onAddLog={addDiaryLog}
               onUpdateLog={updateDiaryLog}
+              onDeleteLog={deleteDiaryLog}
+              onOpenGoals={() => setSection('Goals')}
             />
           )}
           {section === 'Goals' && (
@@ -1473,6 +1597,7 @@ export default function FitnessDashboard() {
               onToggleGoalCheckIn={toggleGoalCheckIn}
               onAddGoal={addGoal}
               onEditProfile={() => setProfileDialogOpen(true)}
+              onSaveNutritionGoal={saveNutritionGoal}
             />
           )}
           {section === 'Archive' && (
@@ -1490,7 +1615,12 @@ export default function FitnessDashboard() {
               onFromDateChange={setArchiveFromDate}
               onToDateChange={setArchiveToDate}
               weightHistory={weightHistory}
+              bodyMeasurements={bodyMeasurements}
               weightUnit={weightUnit}
+              unitSystem={userProfile.preferences.unitSystem}
+              dailyCalorieTarget={userProfile.dailyCalorieTarget}
+              onAddBodyMeasurement={addBodyMeasurement}
+              onDeleteLog={deleteDiaryLog}
               onEditLog={(entry) => {
                 setRequestedEditLog(entry);
                 setSection('Diary');
@@ -1569,6 +1699,7 @@ function DashboardView({
   weightUnit,
   weightChange,
   onEditWeight,
+  onEditProfile,
   activityPeriod,
   onActivityPeriodChange,
   nextAward,
@@ -1586,6 +1717,7 @@ function DashboardView({
   weightUnit: WeightUnit;
   weightChange: string;
   onEditWeight: (field: WeightDraftField) => void;
+  onEditProfile: () => void;
   activityPeriod: ActivityPeriod;
   onActivityPeriodChange: (period: ActivityPeriod) => void;
   nextAward?: FitnessAward;
@@ -1683,6 +1815,18 @@ function DashboardView({
           tone="orange"
         />
       </section>
+
+      <div className="home-health-grid">
+        <NutritionSummaryCard
+          logs={logs}
+          date={todayDate}
+          todayDate={todayDate}
+          goalMode={profile.nutritionGoalMode}
+          dailyTarget={profile.dailyCalorieTarget}
+          onOpenGoals={() => onNavigate('Goals')}
+        />
+        <BmiSummaryCard profile={profile} onEditProfile={onEditProfile} />
+      </div>
 
       <div className="dashboard-grid">
         <section className="panel activity-panel">
@@ -1808,6 +1952,37 @@ function DashboardView({
         </section>
       </div>
     </>
+  );
+}
+
+function BmiSummaryCard({
+  profile,
+  onEditProfile,
+}: {
+  profile: UserProfile;
+  onEditProfile: () => void;
+}) {
+  const assessment = getBmiAssessment(profile.currentWeightKg, profile.heightCm);
+
+  return (
+    <section className="panel bmi-summary-card" aria-label="BMI estimate">
+      <div className="panel-heading">
+        <div>
+          <p className="eyebrow">BODY COMPOSITION SNAPSHOT</p>
+          <h2>Estimated BMI</h2>
+        </div>
+        {assessment && <strong className="bmi-value">{assessment.value}</strong>}
+      </div>
+      {assessment ? (
+        <p className="bmi-category">{assessment.category}</p>
+      ) : (
+        <p className="bmi-category">Add your current weight and height to see an estimate.</p>
+      )}
+      <p className="bmi-note">
+        For adults only: BMI is a screening estimate, not a diagnosis. It cannot distinguish muscle from fat and may overestimate for muscular builds; people under 20 need age-specific interpretation. Use body-measurement trends for more context.
+      </p>
+      <button type="button" className="text-button" onClick={onEditProfile}>Update height or weight</button>
+    </section>
   );
 }
 
@@ -1957,6 +2132,146 @@ function WeightModal({
   );
 }
 
+function NutritionGoalPanel({
+  profile,
+  onSave,
+}: {
+  profile: UserProfile;
+  onSave: (mode: NutritionGoalMode | null, dailyCalorieTarget: number | null) => Promise<void>;
+}) {
+  const [mode, setMode] = useState<NutritionGoalMode | ''>(profile.nutritionGoalMode ?? '');
+  const [targetDraft, setTargetDraft] = useState(profile.dailyCalorieTarget?.toString() ?? '');
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const shouldFocusSummary = useRef(false);
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const hasSavedSettings = profile.nutritionGoalMode !== null || profile.dailyCalorieTarget !== null;
+
+  useEffect(() => {
+    if (!editing && shouldFocusSummary.current) {
+      summaryRef.current?.focus();
+      shouldFocusSummary.current = false;
+    }
+  }, [editing]);
+
+  function startEditing() {
+    setMode(profile.nutritionGoalMode ?? '');
+    setTargetDraft(profile.dailyCalorieTarget?.toString() ?? '');
+    setError('');
+    setEditing(true);
+  }
+
+  function cancelEditing() {
+    setMode(profile.nutritionGoalMode ?? '');
+    setTargetDraft(profile.dailyCalorieTarget?.toString() ?? '');
+    setError('');
+    setEditing(false);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError('');
+    const targetValue = targetDraft.trim() ? Number(targetDraft) : null;
+    if (
+      targetValue !== null
+      && (!Number.isInteger(targetValue) || targetValue < 1 || targetValue > 10000)
+    ) {
+      setError('Enter a whole-number target from 1 to 10,000 kcal, or leave it blank.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await onSave(mode || null, targetValue);
+      shouldFocusSummary.current = true;
+      setEditing(false);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The nutrition goal could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="panel nutrition-goal-panel">
+      <div className="panel-heading">
+        <div>
+          <p className="eyebrow">NUTRITION DIRECTION</p>
+          <h2>{editing ? hasSavedSettings ? 'Edit your focus' : 'Choose your focus' : 'Nutrition focus'}</h2>
+        </div>
+      </div>
+      {editing ? (
+        <>
+          <p className="nutrition-goal-intro">
+            Choose cutting, maintaining, or bulking and set a daily calorie target if you want one.
+            Targets are user-defined; the app does not prescribe or calculate calorie needs.
+          </p>
+          <form className="nutrition-goal-form" onSubmit={(event) => void submit(event)}>
+            <label className="diary-field">
+              Nutrition focus
+              <select value={mode} onChange={(event) => setMode(event.target.value as NutritionGoalMode | '')}>
+                <option value="">No focus selected</option>
+                <option value="cut">Cut · fat loss</option>
+                <option value="maintain">Maintain</option>
+                <option value="bulk">Bulk · muscle gain</option>
+              </select>
+            </label>
+            <label className="diary-field">
+              Daily calorie target (optional)
+              <input
+                type="number"
+                min="1"
+                max="10000"
+                step="1"
+                inputMode="numeric"
+                value={targetDraft}
+                onChange={(event) => setTargetDraft(event.target.value)}
+                placeholder="Set your own target"
+              />
+            </label>
+            <div className="nutrition-goal-form-actions">
+              <button type="button" className="secondary-button" disabled={saving} onClick={cancelEditing}>
+                Cancel
+              </button>
+              <button className="primary-button" type="submit" disabled={saving}>
+                {saving ? 'Saving…' : hasSavedSettings ? 'Save changes' : 'Save nutrition goal'}
+              </button>
+            </div>
+          </form>
+          {error && <p className="account-form-error" role="alert">{error}</p>}
+        </>
+      ) : (
+        <div
+          ref={summaryRef}
+          className="nutrition-goal-saved-state"
+          tabIndex={-1}
+          role="group"
+          aria-label={hasSavedSettings ? 'Saved nutrition setup' : 'Nutrition setup not set'}
+        >
+          <div className="nutrition-goal-saved-copy">
+            <p className="eyebrow">{hasSavedSettings ? 'SAVED SETUP' : 'NO SETUP SAVED'}</p>
+            <strong>
+              {profile.nutritionGoalMode
+                ? nutritionGoalModeLabels[profile.nutritionGoalMode]
+                : 'No focus selected'}
+            </strong>
+            <span>
+              {profile.dailyCalorieTarget !== null
+                ? `${profile.dailyCalorieTarget.toLocaleString()} kcal daily target`
+                : 'No daily calorie target set'}
+            </span>
+          </div>
+          <button type="button" className="secondary-button" onClick={startEditing}>
+            {hasSavedSettings ? 'Edit nutrition goals' : 'Choose a focus'}
+          </button>
+        </div>
+      )}
+      <p className="nutrition-estimate-note">Food and macro values are estimates, not medical advice.</p>
+    </section>
+  );
+}
+
 function GoalsView({
   goals,
   logs,
@@ -1968,6 +2283,7 @@ function GoalsView({
   onToggleGoalCheckIn,
   onAddGoal,
   onEditProfile,
+  onSaveNutritionGoal,
 }: {
   goals: FitnessGoal[];
   logs: FitnessLog[];
@@ -1979,6 +2295,7 @@ function GoalsView({
   onToggleGoalCheckIn: (goalId: string, date: string) => Promise<void>;
   onAddGoal: (label: string, cadence: FitnessGoal['cadence'], targetCount: number) => Promise<void>;
   onEditProfile: () => void;
+  onSaveNutritionGoal: (mode: NutritionGoalMode | null, dailyCalorieTarget: number | null) => Promise<void>;
 }) {
   const [addingGoal, setAddingGoal] = useState(false);
   const [goalName, setGoalName] = useState('');
@@ -2049,6 +2366,7 @@ function GoalsView({
           </>
         ) : <p className="weight-goal-empty">Add your current weight and a goal weight in profile settings to see progress here.</p>}
       </section>
+      <NutritionGoalPanel profile={profile} onSave={onSaveNutritionGoal} />
       <section className="panel all-goals-panel">
         <div className="panel-heading"><div><p className="eyebrow">WEEKLY, MONTHLY & YEARLY</p><h2>Goals you can check in on</h2></div><button className="subtle-select" type="button" onClick={() => setAddingGoal((open) => !open)}><Icon name="plus" size={15} /> Add a goal</button></div>
         {addingGoal && (
@@ -2086,6 +2404,7 @@ function GoalsView({
             </article>
           )) : <p className="empty-search">Exercise records will appear here as you log sets with weight or reps.</p>}
         </section>
+        <BmiSummaryCard profile={profile} onEditProfile={onEditProfile} />
       </div>
       <section className="panel awards-gallery-panel">
         <div className="panel-heading">
@@ -2170,7 +2489,12 @@ function ArchiveView({
   onFromDateChange,
   onToDateChange,
   weightHistory,
+  bodyMeasurements,
   weightUnit,
+  unitSystem,
+  dailyCalorieTarget,
+  onAddBodyMeasurement,
+  onDeleteLog,
   onEditLog,
 }: {
   logs: FitnessLog[];
@@ -2186,10 +2510,18 @@ function ArchiveView({
   onFromDateChange: (date: string) => void;
   onToDateChange: (date: string) => void;
   weightHistory: WeightMeasurement[];
+  bodyMeasurements: BodyMeasurement[];
   weightUnit: WeightUnit;
+  unitSystem: UserProfile['preferences']['unitSystem'];
+  dailyCalorieTarget: number | null;
+  onAddBodyMeasurement: (measurement: Omit<BodyMeasurement, 'id' | 'createdAt'>) => Promise<BodyMeasurement>;
+  onDeleteLog: (entry: FitnessLog) => Promise<void>;
   onEditLog: (entry: FitnessLog) => void;
 }) {
   const [period, setPeriod] = useState<ActivityPeriod | 'all'>('year');
+  const [nutritionMetric, setNutritionMetric] = useState<NutritionMacroKey>('calories');
+  const [bodyMetric, setBodyMetric] = useState<BodyMeasurementKey>('waistCm');
+  const [deleteNotice, setDeleteNotice] = useState('');
   const currentMonthLogs = allLogs.filter((log) => log.date?.slice(0, 7) === todayDate.slice(0, 7));
   const daysLoggedThisMonth = new Set(currentMonthLogs.map((log) => log.date)).size;
   const activeMinutesThisMonth = currentMonthLogs.reduce(
@@ -2199,10 +2531,38 @@ function ArchiveView({
   const longestActivityStreak = getLongestActivityStreak(allLogs);
   const activitySeries = getArchiveActivitySeries(allLogs, period, todayDate);
   const weightSeries = getArchiveWeightSeries(weightHistory, period, todayDate);
+  const nutritionSeries = getArchiveNutritionSeries(allLogs, period, todayDate, nutritionMetric);
+  const measurementSeries = getArchiveMeasurementSeries(bodyMeasurements, period, todayDate, bodyMetric);
+  const selectedBodyMetric = bodyMeasurementMetrics.find((metric) => metric.key === bodyMetric) ?? bodyMeasurementMetrics[0];
+  const nutritionMetricLabels: Record<NutritionMacroKey, string> = {
+    calories: 'Calories',
+    protein: 'Protein',
+    carbs: 'Carbohydrates',
+    fat: 'Fat',
+    fiber: 'Fiber',
+  };
+  const nutritionUnit = nutritionMetric === 'calories' ? 'kcal/day' : 'g/day';
+  const bodyMetricUnit = selectedBodyMetric.unit === 'length'
+    ? unitSystem === 'imperial' ? 'in' : 'cm'
+    : selectedBodyMetric.unit === 'weight' ? weightUnit : '%';
+  const displayedMeasurementSeries = measurementSeries.map((point) => ({
+    label: point.label,
+    value: selectedBodyMetric.unit === 'length' && unitSystem === 'imperial'
+      ? point.value / 2.54
+      : selectedBodyMetric.unit === 'weight' && weightUnit === 'lb'
+        ? convertWeight(point.value, 'kg', 'lb')
+        : point.value,
+  }));
+
+  async function deleteLog(entry: FitnessLog) {
+    await onDeleteLog(entry);
+    setDeleteNotice(`${entry.name} and its saved details were deleted.`);
+  }
 
   return (
     <>
-      <PageTitle eyebrow="LOOK HOW FAR YOU'VE COME" title="Your archive" subtitle="Explore your movement, weight trend, and the details you have chosen to keep." />
+      <PageTitle eyebrow="LOOK HOW FAR YOU'VE COME" title="Your archive" subtitle="Explore movement, nutrition, weight, and body-measurement trends." />
+      {deleteNotice && <p className="inline-notice" role="status">{deleteNotice}</p>}
       <section className="archive-highlights">
         <article className="archive-highlight"><span className="stat-icon mint"><Icon name="diary" size={18} /></span><p className="eyebrow">DAYS LOGGED</p><strong>{daysLoggedThisMonth}</strong><small>this month</small></article>
         <article className="archive-highlight"><span className="stat-icon blue"><Icon name="run" size={18} /></span><p className="eyebrow">ACTIVE TIME</p><strong>{(activeMinutesThisMonth / 60).toFixed(1)}<span>h</span></strong><small>this month</small></article>
@@ -2237,7 +2597,49 @@ function ArchiveView({
           unit="min"
           emptyText="Activity minutes will appear as you log movement."
         />
+        <ArchiveChart
+          title="Nutrition trends"
+          subtitle={period === 'year' || period === 'all' ? 'Monthly average on logged days' : 'Daily intake from logged meals'}
+          values={nutritionSeries}
+          unit={nutritionUnit}
+          emptyText="Log meals with nutrition details to start this trend."
+          targetValue={nutritionMetric === 'calories' ? dailyCalorieTarget ?? undefined : undefined}
+          controls={(
+            <label className="archive-chart-select">
+              <span className="visually-hidden">Nutrition trend metric</span>
+              <select value={nutritionMetric} onChange={(event) => setNutritionMetric(event.target.value as NutritionMacroKey)}>
+                {Object.entries(nutritionMetricLabels).map(([key, label]) => (
+                  <option key={key} value={key}>{label}</option>
+                ))}
+              </select>
+            </label>
+          )}
+        />
+        <ArchiveChart
+          title="Body measurements"
+          subtitle="Recorded over time"
+          values={displayedMeasurementSeries}
+          unit={bodyMetricUnit}
+          emptyText="Record waist, lean mass, or another measurement to start this trend."
+          controls={(
+            <label className="archive-chart-select">
+              <span className="visually-hidden">Body measurement trend</span>
+              <select value={bodyMetric} onChange={(event) => setBodyMetric(event.target.value as BodyMeasurementKey)}>
+                {bodyMeasurementMetrics.map((metric) => (
+                  <option key={metric.key} value={metric.key}>{metric.label}</option>
+                ))}
+              </select>
+            </label>
+          )}
+        />
       </div>
+      <BodyMeasurementForm
+        measurements={bodyMeasurements}
+        todayDate={todayDate}
+        unitSystem={unitSystem}
+        weightUnit={weightUnit}
+        onSave={onAddBodyMeasurement}
+      />
       <section className="panel archive-panel">
         <div className="panel-heading archive-heading">
           <div><p className="eyebrow">YOUR HISTORY</p><h2>Find and edit entries</h2></div>
@@ -2256,13 +2658,225 @@ function ArchiveView({
               <span className={`log-icon ${log.kind === 'Cardio' ? 'icon-blue' : log.kind === 'Nutrition' ? 'icon-green' : log.kind === 'Recovery' ? 'icon-pink' : 'icon-purple'}`}><Icon name={kindIcons[log.kind]} size={18} /></span>
               <button type="button" className="entry-main archive-entry-button" onClick={() => onEditLog(log)}><strong>{log.name}</strong><span>{log.date ?? 'Date not recorded'} · {log.kind} · {log.detail}</span></button>
               <span className="entry-time"><Icon name="clock" size={14} />{log.time}</span>
-              <button type="button" className="secondary-button archive-edit-button" onClick={() => onEditLog(log)}>Edit</button>
+              <div className="archive-entry-actions">
+                <button type="button" className="secondary-button archive-edit-button" onClick={() => onEditLog(log)}>Edit</button>
+                <DeleteEntryControl entryId={log.id} name={log.name} onDelete={() => deleteLog(log)} />
+              </div>
             </article>
           )) : <p className="empty-search">No entries match that search. Try another word.</p>}
         </div>
         <p className="archive-load-more">Showing all matching entries</p>
       </section>
     </>
+  );
+}
+
+function formatBodyMeasurementValue(
+  value: number,
+  metric: (typeof bodyMeasurementMetrics)[number],
+  unitSystem: UserProfile['preferences']['unitSystem'],
+  weightUnit: WeightUnit,
+) {
+  if (metric.unit === 'length') {
+    const converted = unitSystem === 'imperial' ? value / 2.54 : value;
+    return `${converted.toFixed(1)} ${unitSystem === 'imperial' ? 'in' : 'cm'}`;
+  }
+  if (metric.unit === 'weight') return `${formatWeight(value, weightUnit)} ${weightUnit}`;
+  return `${value.toFixed(1)}%`;
+}
+
+function BodyMeasurementForm({
+  measurements,
+  todayDate,
+  unitSystem,
+  weightUnit,
+  onSave,
+}: {
+  measurements: BodyMeasurement[];
+  todayDate: string;
+  unitSystem: UserProfile['preferences']['unitSystem'];
+  weightUnit: WeightUnit;
+  onSave: (measurement: Omit<BodyMeasurement, 'id' | 'createdAt'>) => Promise<BodyMeasurement>;
+}) {
+  type Draft = {
+    date: string;
+    waist: string;
+    hip: string;
+    chest: string;
+    neck: string;
+    upperArm: string;
+    thigh: string;
+    bodyFatPercent: string;
+    leanMass: string;
+  };
+  const [draft, setDraft] = useState<Draft>({
+    date: todayDate,
+    waist: '',
+    hip: '',
+    chest: '',
+    neck: '',
+    upperArm: '',
+    thigh: '',
+    bodyFatPercent: '',
+    leanMass: '',
+  });
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  function updateDraft(key: keyof Draft, value: string) {
+    setDraft((current) => ({ ...current, [key]: value }));
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError('');
+    setNotice('');
+    const optionalValue = (value: string) => value.trim() ? Number(value) : null;
+    const waist = optionalValue(draft.waist);
+    const hip = optionalValue(draft.hip);
+    const chest = optionalValue(draft.chest);
+    const neck = optionalValue(draft.neck);
+    const upperArm = optionalValue(draft.upperArm);
+    const thigh = optionalValue(draft.thigh);
+    const bodyFatPercent = optionalValue(draft.bodyFatPercent);
+    const leanMass = optionalValue(draft.leanMass);
+    const circumferenceValues = [waist, hip, chest, neck, upperArm, thigh];
+
+    const measurementDate = draft.date || todayDate;
+    if (!measurementDate || !/^\d{4}-\d{2}-\d{2}$/.test(measurementDate) || (todayDate && measurementDate > todayDate)) {
+      setError('Choose a valid measurement date, no later than today.');
+      return;
+    }
+    if (circumferenceValues.some((value) => value !== null && (!Number.isFinite(value) || value <= 0))) {
+      setError('Measurements must be greater than zero.');
+      return;
+    }
+    if (bodyFatPercent !== null && (!Number.isFinite(bodyFatPercent) || bodyFatPercent < 0 || bodyFatPercent > 100)) {
+      setError('Body fat must be between 0 and 100 percent.');
+      return;
+    }
+    if (leanMass !== null && (!Number.isFinite(leanMass) || leanMass <= 0)) {
+      setError('Lean mass must be greater than zero.');
+      return;
+    }
+    if ([...circumferenceValues, bodyFatPercent, leanMass].every((value) => value === null)) {
+      setError('Enter at least one measurement to save.');
+      return;
+    }
+
+    const toCentimeters = (value: number | null) => value === null
+      ? undefined
+      : unitSystem === 'imperial' ? value * 2.54 : value;
+    const toKilograms = (value: number | null) => value === null
+      ? undefined
+      : weightUnit === 'lb' ? convertWeight(value, 'lb', 'kg') : value;
+    const waistCm = toCentimeters(waist);
+    const hipCm = toCentimeters(hip);
+    const chestCm = toCentimeters(chest);
+    const neckCm = toCentimeters(neck);
+    const upperArmCm = toCentimeters(upperArm);
+    const thighCm = toCentimeters(thigh);
+    const leanMassKg = toKilograms(leanMass);
+
+    setSaving(true);
+    try {
+      await onSave({
+        date: measurementDate,
+        ...(waistCm !== undefined ? { waistCm } : {}),
+        ...(hipCm !== undefined ? { hipCm } : {}),
+        ...(chestCm !== undefined ? { chestCm } : {}),
+        ...(neckCm !== undefined ? { neckCm } : {}),
+        ...(upperArmCm !== undefined ? { upperArmCm } : {}),
+        ...(thighCm !== undefined ? { thighCm } : {}),
+        ...(bodyFatPercent !== null ? { bodyFatPercent } : {}),
+        ...(leanMassKg !== undefined ? { leanMassKg } : {}),
+      });
+      setDraft((current) => ({
+        ...current,
+        waist: '',
+        hip: '',
+        chest: '',
+        neck: '',
+        upperArm: '',
+        thigh: '',
+        bodyFatPercent: '',
+        leanMass: '',
+      }));
+      setNotice('Body measurements saved.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The measurements could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const recentMeasurements = [...measurements]
+    .sort((left, right) => right.date.localeCompare(left.date) || right.createdAt.localeCompare(left.createdAt))
+    .slice(0, 5);
+
+  return (
+    <section className="panel body-measurements-panel">
+      <div className="panel-heading">
+        <div>
+          <p className="eyebrow">TRACK MORE THAN WEIGHT</p>
+          <h2>Body measurements</h2>
+        </div>
+      </div>
+      <p className="body-measurement-note">
+        Log only what you want to track. Lean mass and body-fat readings depend on the measurement method and are not direct muscle measurements.
+      </p>
+      <details className="body-measurement-details">
+        <summary>Record measurements</summary>
+        <form className="body-measurement-form" onSubmit={(event) => void submit(event)}>
+          <label className="diary-field">
+            Date
+            <input type="date" value={draft.date || todayDate} max={todayDate || undefined} onChange={(event) => updateDraft('date', event.target.value)} required />
+          </label>
+          {([
+            ['waist', `Waist (${unitSystem === 'imperial' ? 'in' : 'cm'})`],
+            ['hip', `Hip (${unitSystem === 'imperial' ? 'in' : 'cm'})`],
+            ['chest', `Chest (${unitSystem === 'imperial' ? 'in' : 'cm'})`],
+            ['neck', `Neck (${unitSystem === 'imperial' ? 'in' : 'cm'})`],
+            ['upperArm', `Upper arm (${unitSystem === 'imperial' ? 'in' : 'cm'})`],
+            ['thigh', `Thigh (${unitSystem === 'imperial' ? 'in' : 'cm'})`],
+            ['bodyFatPercent', 'Body fat (%)'],
+            ['leanMass', `Lean mass (${weightUnit})`],
+          ] as const).map(([key, label]) => (
+            <label className="diary-field" key={key}>
+              {label}
+              <input
+                type="number"
+                min={key === 'bodyFatPercent' ? '0' : '0.1'}
+                max={key === 'bodyFatPercent' ? '100' : undefined}
+                step="any"
+                inputMode="decimal"
+                value={draft[key]}
+                onChange={(event) => updateDraft(key, event.target.value)}
+              />
+            </label>
+          ))}
+          {error && <p className="account-form-error" role="alert">{error}</p>}
+          {notice && <p className="account-form-message" role="status">{notice}</p>}
+          <button type="submit" className="primary-button" disabled={saving}>{saving ? 'Saving…' : 'Save measurements'}</button>
+        </form>
+      </details>
+      <div className="body-measurement-history" aria-label="Recent body measurements">
+        {recentMeasurements.length > 0 ? recentMeasurements.map((measurement) => (
+          <article className="body-measurement-row" key={measurement.id}>
+            <strong>{measurement.date}</strong>
+            <div>
+              {bodyMeasurementMetrics.map((metric) => {
+                const value = measurement[metric.key];
+                return typeof value === 'number'
+                  ? <span key={metric.key}>{metric.label}: {formatBodyMeasurementValue(value, metric, unitSystem, weightUnit)}</span>
+                  : null;
+              })}
+            </div>
+          </article>
+        )) : <p className="empty-search">Your saved measurements will appear here.</p>}
+      </div>
+    </section>
   );
 }
 
@@ -2325,36 +2939,129 @@ function getArchiveWeightSeries(history: WeightMeasurement[], period: ActivityPe
   }));
 }
 
+function getArchiveDateStart(period: ActivityPeriod | 'all', todayDate: string) {
+  if (period === 'all') return null;
+  const today = new Date(`${todayDate}T12:00:00`);
+  if (Number.isNaN(today.getTime())) return null;
+  if (period === 'week') {
+    today.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+    return localDateKey(today);
+  }
+  if (period === 'month') return `${todayDate.slice(0, 7)}-01`;
+  return `${today.getFullYear()}-01-01`;
+}
+
+function getArchiveNutritionSeries(
+  logs: FitnessLog[],
+  period: ActivityPeriod | 'all',
+  todayDate: string,
+  metric: NutritionMacroKey,
+) {
+  if (Number.isNaN(new Date(`${todayDate}T12:00:00`).getTime())) return [];
+  const startDate = getArchiveDateStart(period, todayDate);
+  const totalsByDay = new Map<string, number>();
+
+  logs.forEach((log) => {
+    if (!log.date || log.date > todayDate || (startDate && log.date < startDate)) return;
+    const value = getNutritionMacroValue(log, metric);
+    if (value === undefined) return;
+    totalsByDay.set(log.date, (totalsByDay.get(log.date) ?? 0) + value);
+  });
+
+  const days = [...totalsByDay.entries()].sort(([left], [right]) => left.localeCompare(right));
+  if (period !== 'year' && period !== 'all') {
+    return days.map(([date, value]) => ({
+      label: period === 'week'
+        ? new Intl.DateTimeFormat('en', { weekday: 'short' }).format(new Date(`${date}T12:00:00`))
+        : new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(new Date(`${date}T12:00:00`)),
+      value,
+    }));
+  }
+
+  const totalsByMonth = new Map<string, { total: number; days: number }>();
+  days.forEach(([date, value]) => {
+    const month = date.slice(0, 7);
+    const current = totalsByMonth.get(month) ?? { total: 0, days: 0 };
+    current.total += value;
+    current.days += 1;
+    totalsByMonth.set(month, current);
+  });
+  return [...totalsByMonth.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([month, data]) => ({
+    label: new Intl.DateTimeFormat('en', { month: 'short', year: '2-digit' }).format(new Date(`${month}-15T12:00:00`)),
+    value: data.total / data.days,
+  }));
+}
+
+function getArchiveMeasurementSeries(
+  measurements: BodyMeasurement[],
+  period: ActivityPeriod | 'all',
+  todayDate: string,
+  metric: BodyMeasurementKey,
+) {
+  if (Number.isNaN(new Date(`${todayDate}T12:00:00`).getTime())) return [];
+  const startDate = getArchiveDateStart(period, todayDate);
+  const latestByDay = new Map<string, { value: number; createdAt: string }>();
+
+  measurements.forEach((measurement) => {
+    const value = measurement[metric];
+    if (
+      typeof value !== 'number'
+      || measurement.date > todayDate
+      || (startDate && measurement.date < startDate)
+    ) return;
+    const current = latestByDay.get(measurement.date);
+    if (!current || measurement.createdAt >= current.createdAt) {
+      latestByDay.set(measurement.date, { value, createdAt: measurement.createdAt });
+    }
+  });
+
+  return [...latestByDay.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([date, item]) => ({
+    label: period === 'all'
+      ? new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: '2-digit' }).format(new Date(`${date}T12:00:00`))
+      : new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(new Date(`${date}T12:00:00`)),
+    value: item.value,
+  }));
+}
+
 function ArchiveChart({
   title,
   subtitle,
   values,
   unit,
   emptyText,
+  controls,
+  targetValue,
 }: {
   title: string;
   subtitle: string;
   values: { label: string; value: number }[];
   unit: string;
   emptyText: string;
+  controls?: ReactNode;
+  targetValue?: number;
 }) {
   const width = 620;
   const height = 190;
   const padding = 22;
   const numbers = values.map((point) => point.value);
-  const minimum = numbers.length ? Math.min(...numbers) : 0;
-  const maximum = numbers.length ? Math.max(...numbers) : 0;
+  const allNumbers = targetValue === undefined ? numbers : [...numbers, targetValue];
+  const minimum = allNumbers.length ? Math.min(...allNumbers) : 0;
+  const maximum = allNumbers.length ? Math.max(...allNumbers) : 0;
   const range = maximum - minimum || Math.max(maximum * 0.1, 1);
+  const getY = (value: number) => height - padding - ((value - minimum) / range) * (height - padding * 2);
   const plotted = values.map((point, index) => ({
     ...point,
     x: values.length === 1 ? width / 2 : padding + index * (width - padding * 2) / (values.length - 1),
-    y: height - padding - ((point.value - minimum) / range) * (height - padding * 2),
+    y: getY(point.value),
   }));
   const path = plotted.map((point) => `${point.x},${point.y}`).join(' ');
 
   return (
     <section className="panel archive-chart-panel">
-      <div className="panel-heading"><div><p className="eyebrow">{subtitle}</p><h2>{title}</h2></div></div>
+      <div className="panel-heading">
+        <div><p className="eyebrow">{subtitle}</p><h2>{title}</h2></div>
+        {controls}
+      </div>
       {values.length > 0 ? (
         <>
           <div className="archive-chart-summary"><strong>{values[values.length - 1].value.toFixed(1)} <small>{unit}</small></strong><span>latest point</span></div>
@@ -2362,13 +3069,19 @@ function ArchiveChart({
             className="archive-line-chart"
             viewBox={`0 0 ${width} ${height}`}
             role="img"
-            aria-label={`${title} chart: ${values.map((point) => `${point.label}, ${point.value.toFixed(1)} ${unit}`).join('; ')}`}
+            aria-label={`${title} chart: ${values.map((point) => `${point.label}, ${point.value.toFixed(1)} ${unit}`).join('; ')}${targetValue === undefined ? '' : `; current daily target ${targetValue} ${unit}`}`}
           >
             <line x1={padding} y1={height - padding} x2={width - padding} y2={height - padding} />
+            {targetValue !== undefined && (
+              <line className="archive-target-line" x1={padding} y1={getY(targetValue)} x2={width - padding} y2={getY(targetValue)}>
+                <title>Current daily target: {targetValue} {unit}</title>
+              </line>
+            )}
             {plotted.length > 1 && <polyline points={path} />}
             {plotted.map((point) => <circle key={`${point.label}-${point.x}`} cx={point.x} cy={point.y} r="4"><title>{point.label}: {point.value.toFixed(1)} {unit}</title></circle>)}
           </svg>
           <div className="archive-chart-labels"><span>{values[0].label}</span><span>{values[values.length - 1].label}</span></div>
+          {targetValue !== undefined && <p className="archive-chart-reference">Dashed line: current daily target</p>}
         </>
       ) : <p className="chart-empty-state">{emptyText}</p>}
     </section>

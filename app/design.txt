@@ -30,8 +30,9 @@ you can log the weight of individual ingredients or the entire meal
 logging kcal of ingredients composes the total kcal of a meal or you can just log the kcal of the entire meal, there should be flexibility but the default should be intuitive
 you can also record the macronutrients of individual ingredients or the entire meal, logging macros are associated with the specific variant of ingredient you log with macros
 macros can be suggested based on a list of prestored known macros, this app is static and does not rely on AI fetching, a known repository can be used during development, but there won't be live data or APIs
+daily nutrition goals can focus on cutting, maintaining, or bulking; the user can set an optional daily calorie target, see logged intake against that allowance while logging, and review calorie and macro trends over time
 ingredient or meals can have variants, when logging a meal the name is saved along with any details e.g. ingredients or macros or weight etc. any missing detail can be suggested as a placeholder based on if the detail is known, it can be clicked and modified or left as is, if the suggestion is not interacted with, the detail can remain as null, but null does not need to be added to the object depending on which is the best way to manage the object details
-all detail can be missing, full flexibility but intuitive, the name alone can be enough, the user can modify the log at a later point and add detail, the time of log is different from recorded meal time, the user can modify recorded meal time, the edits/modifications are stored as history within the object, user can see history
+all detail can be missing, full flexibility but intuitive, the name alone can be enough, the user can modify the log at a later point and add detail or remove individual details, the time of log is different from recorded meal time, the user can modify recorded meal time, the edits/modifications are stored as history within the object, user can see history, and the user can delete the entire log and its history
 new meal combos/recipies can be suggested to the user based on ingredients, this will be based on standard meals pulled from a repository at build, no live suggestions from an API, this will work by ingredients forming as units to search the known list, but based on relevance and meal total kcal count, a user who ate whole eggs can be suggested toast and eggs, a user who ate toast can be suggested toat and ham sandwich, this can be done by using the name of the ingredient or meal to search the list by splitting the name by " " and generously hunting, e.g. user whole logged "Toast & Jam" will mean toast, jam, the & and other conjuctions will be ignored based on a list of standard possible conjunctions, these parts of the name will be used to search the bank of basic/popular meals that healthy people eat or gym people style meals or snacks, the suggestions in the bank are stored in a smart way that when the meal is suggested the standard detail is present and the user can select and adapt it
 The meals the user logs also has a day of the week as part of its metadata, suggestions will adjust relevance for frequency and day of the week or time of day based on history
 Any other useful things welcome
@@ -69,6 +70,7 @@ rep max style sets/reps can be recorded
 a user can set goals for min days in a week they want to be active or hit goals
 behaviour is organised in relevance and shown
 other relevant addidtions can be included
+-- nutrition goals can track user-defined cut, maintain, or bulk focus and daily calorie target alongside intake
 
 -- Personal Bests/Records
 grouped by relevance for user behaviour and frequency
@@ -83,6 +85,8 @@ the graphics will be placeholders, I will replace them with the relevant graphic
 -- page with data visualisation based on user data
 user stats logs, so user can monitor changes in weight or other elevant body measurements
 visualisation can be defined based on current week, month, year, or across years, relevant data points plotted for user
+-- record weight history, waist, hip, chest, neck, arm, thigh, body-fat percentage, and lean mass to monitor changes over time
+-- show BMI and an estimated adult screening category with clear limitations; BMI cannot distinguish muscularity from body fat and is not a diagnosis
 
 -- user can search log with robust filters, user can also select a log to edit here as well
 

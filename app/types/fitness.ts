@@ -49,6 +49,8 @@ export type NutritionMacros = {
   fiber?: number;
 };
 
+export type NutritionGoalMode = 'cut' | 'maintain' | 'bulk';
+
 export type NutritionIngredientLog = {
   ingredientId?: string;
   name: string;
@@ -159,6 +161,8 @@ export type UserProfile = {
   goalWeightKg: number | null;
   goalStartWeightKg: number | null;
   heightCm: number | null;
+  nutritionGoalMode: NutritionGoalMode | null;
+  dailyCalorieTarget: number | null;
   onboardingComplete: boolean;
   preferences: {
     theme: 'dark' | 'light';
@@ -172,6 +176,20 @@ export type WeightMeasurement = {
   id: string;
   date: string;
   weightKg: number;
+  createdAt: string;
+};
+
+export type BodyMeasurement = {
+  id: string;
+  date: string;
+  waistCm?: number;
+  hipCm?: number;
+  chestCm?: number;
+  neckCm?: number;
+  upperArmCm?: number;
+  thighCm?: number;
+  bodyFatPercent?: number;
+  leanMassKg?: number;
   createdAt: string;
 };
 

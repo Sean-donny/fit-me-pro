@@ -13,9 +13,9 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## Diary demo
 
-The Diary supports date-specific nutrition, activity, exercise, goal check-ins, and multiple timed notes per day. Nutrition entries can be logged by name, with meal totals, or by ingredients. Static macro estimates and recipes are provided, and users can save reusable ingredients with their own macros. Past entries can be reused and edited, with previous versions available in their history. Activity logs support duration, effort, and custom metrics; exercise logs capture sets, reps, weight, and optional effort details.
+The Diary supports date-specific nutrition, activity, exercise, goal check-ins, and multiple timed notes per day. Nutrition entries can be logged by name, with manual totals, or by ingredients; snacks support their own calorie and macro totals. The daily intake card compares logged calories with the user's optional target and shows remaining or over-target amounts. Static macro estimates and recipes are provided, and users can save reusable ingredients with their own macros. Past entries can be reused and edited, with previous versions available in their history. Users can remove individual ingredients, activity details, or exercise sets, and delete whole logs from the Diary or Archive. Activity logs support duration, effort, and custom metrics; exercise logs capture sets, reps, weight, and optional effort details.
 
-Nutrition values are estimates, not verified product data or medical advice. Guest profiles are tied to their anonymous account; create an email/password account from Profile & settings to link and preserve guest progress. Signing out of an unlinked guest profile may make it difficult to recover. Archive visualizations use recorded weight measurements and activity logs; no measurements are fabricated for an empty history.
+Nutrition direction supports cutting, maintaining, or bulking. Calorie targets are user-defined; the app does not calculate or prescribe energy needs. Nutrition values are estimates, not verified product data or medical advice. Guest profiles are tied to their anonymous account; create an email/password account from Profile & settings to link and preserve guest progress. Signing out of an unlinked guest profile may make it difficult to recover. Archive visualizations use recorded weight, nutrition, and body-measurement data; no measurements are fabricated for an empty history.
 
 ## Awards and appearance
 
@@ -33,14 +33,15 @@ The app's data shapes are in [`app/types/fitness.ts`](./app/types/fitness.ts), a
 4. Publish [`firestore.rules`](./firestore.rules) in Firestore → Rules. It restricts reads and writes to the authenticated user's own `users/{uid}/...` documents. Do not switch to open rules.
 5. Enable Firebase Storage and publish [`storage.rules`](./storage.rules) in Storage → Rules. These rules restrict profile-photo access to the matching signed-in user and limit uploads to images under 5 MB.
 
-Data is scoped by UID: logs in `users/{uid}/logs`, timed notes in `users/{uid}/notes`, goals in `users/{uid}/goals`, goal check-ins in `users/{uid}/goalCheckIns`, profile settings in `users/{uid}/profile/settings`, weight measurements in `users/{uid}/weights`, and reusable ingredients in `users/{uid}/ingredients`. The profile photo is stored under `users/{uid}/profile/` in Firebase Storage. Existing date-keyed note documents are still read by the app.
+Data is scoped by UID: logs in `users/{uid}/logs`, timed notes in `users/{uid}/notes`, goals in `users/{uid}/goals`, goal check-ins in `users/{uid}/goalCheckIns`, profile settings in `users/{uid}/profile/settings`, weight measurements in `users/{uid}/weights`, body measurements in `users/{uid}/measurements`, and reusable ingredients in `users/{uid}/ingredients`. The profile photo is stored under `users/{uid}/profile/` in Firebase Storage. Existing date-keyed note documents are still read by the app.
 
 Email changes request verification and may require a recent sign-in; password changes can also require a recent sign-in. Review your Firebase security, privacy, and regulatory requirements before entering sensitive health information; this demo does not claim health-data compliance.
 
 ## Design boundaries
 
 - Personal bests are calculated from the user's own exercise logs. Bodyweight-normalized rankings and world-record percentiles are intentionally not shown until a verified benchmark dataset and source are selected.
-- Weight and activity trends are charted; additional body measurements are not yet tracked.
+- Archive charts cover weight, activity, daily calorie and macro intake, plus waist, hip, chest, neck, arm, thigh, body-fat, and lean-mass measurements when recorded.
+- BMI is shown as an adult screening estimate with category ranges; it is not a diagnosis and cannot distinguish muscle from fat. The app does not infer a user's muscularity or prescribe nutrition targets.
 - Exercises are logged individually; workout templates/splits and structured multi-exercise sessions are not implemented. Superset pairing is currently a free-text detail.
 - The personal-best card shows a small, unfiltered set of the user's strongest logged values; it does not yet offer a selectable history period.
 - Archive charts cover weight and active minutes, not nutrition or macro trends. The static food and recipe bank is a curated starter set rather than a comprehensive nutrition catalog.
